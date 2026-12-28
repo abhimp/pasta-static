@@ -1,0 +1,162 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "20*"
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      passt_ref:
+        description: "Upstream passt tag or ref (defaults to VERSION file)"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  source:
+    name: Fetch corresponding source
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.resolve.outputs.version }}
+      passt_ref: ${{ steps.resolve.outputs.passt_ref }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Resolve version and upstream ref
+        id: resolve
+        run: |
+          if [[ -n "${{ github.event.inputs.passt_ref }}" ]]; then
+            REF="${{ github.event.inputs.passt_ref }}"
+            VER="${REF}"
+          elif [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            VER="${GITHUB_REF_NAME}"
+            REF="${VER#v}"
+          else
+            REF="$(tr -d '[:space:]' < VERSION)"
+            VER="${REF}"
+          fi
+          echo "version=${VER}" >> "${GITHUB_OUTPUT}"
+          echo "passt_ref=${REF}" >> "${GITHUB_OUTPUT}"
+          echo "Resolved VER=${VER} REF=${REF}"
+
+      - name: Clone pinned upstream passt source
+        run: |
+          REF="${{ steps.resolve.outputs.passt_ref }}"
+          VER="${{ steps.resolve.outputs.version }}"
+          mkdir -p dist
+          git clone --depth 1 --branch "${REF}" https://passt.top/passt "dist/passt-${VER}"
+          rm -rf "dist/passt-${VER}/.git"
+          tar -C dist -czf "dist/passt-${VER}-src.tar.gz" "passt-${VER}"
+          rm -rf "dist/passt-${VER}"
+
+      - name: Upload source artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: passt-source
+          path: dist/passt-*-src.tar.gz
+          if-no-files-found: error
+
+  build:
+    name: Build (${{ matrix.target }})
+    needs: source
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux-amd64
+            runner: ubuntu-latest
+            platform: linux/amd64
+          - target: linux-386
+            runner: ubuntu-latest
+            platform: linux/386
+          - target: linux-arm64
+            runner: ubuntu-24.04-arm
+            platform: linux/arm64
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download source artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: passt-source
+          path: src
+
+      - name: Build static musl pasta inside Alpine
+        env:
+          VER: ${{ needs.source.outputs.version }}
+          TARGET: ${{ matrix.target }}
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          mkdir -p dist
+          docker run --rm \
+            --platform "${PLATFORM}" \
+            -v "${PWD}/src:/src:ro" \
+            -v "${PWD}/dist:/out" \
+            -e VER="${VER}" \
+            -e TARGET="${TARGET}" \
+            alpine:3.21 sh -euxc '
+              apk add --no-cache make gcc musl-dev linux-headers binutils file tar gzip
+              mkdir -p /build
+              tar -xzf "/src/passt-${VER}-src.tar.gz" -C /build
+              cd "/build/passt-${VER}"
+
+              make static
+              # pasta may be a symlink to passt; copy dereferenced so the standalone
+              # binary keeps argv[0] behavior when invoked as "pasta".
+              cp -L pasta "/out/pasta-${TARGET}"
+              strip --strip-all "/out/pasta-${TARGET}"
+              chmod 755 "/out/pasta-${TARGET}"
+
+              file "/out/pasta-${TARGET}" | grep -q "statically linked"
+              rm -rf "/out/stage"
+              mkdir -p "/out/stage/pasta-${VER}-${TARGET}"
+              cp "/out/pasta-${TARGET}" "/out/stage/pasta-${VER}-${TARGET}/pasta"
+              cp -r LICENSES "/out/stage/pasta-${VER}-${TARGET}/LICENSES"
+              tar -C "/out/stage" -czf "/out/pasta-${VER}-${TARGET}.tar.gz" "pasta-${VER}-${TARGET}"
+              rm -rf "/out/stage"
+            '
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: pasta-${{ matrix.target }}
+          path: |
+            dist/pasta-${{ matrix.target }}
+            dist/pasta-*.tar.gz
+          if-no-files-found: error
+
+  release:
+    name: Create GitHub Release
+    needs: [source, build]
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS
+        run: |
+          cd dist
+          sha256sum pasta-* passt-*-src.tar.gz > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            dist/pasta-*
+            dist/passt-*-src.tar.gz
+            dist/SHA256SUMS
