@@ -92,7 +92,7 @@ jobs:
       - name: Build static musl pasta inside Alpine
         env:
           VER: ${{ needs.source.outputs.version }}
-          TARGET: ${{ matrix.target }}
+          OUT_TARGET: ${{ matrix.target }}
           PLATFORM: ${{ matrix.platform }}
         run: |
           mkdir -p dist
@@ -101,7 +101,7 @@ jobs:
             -v "${PWD}/src:/src:ro" \
             -v "${PWD}/dist:/out" \
             -e VER="${VER}" \
-            -e TARGET="${TARGET}" \
+            -e OUT_TARGET="${OUT_TARGET}" \
             alpine:3.21 sh -euxc '
               apk add --no-cache make gcc musl-dev linux-headers binutils file tar gzip coreutils
               mkdir -p /build
@@ -111,16 +111,16 @@ jobs:
               make static
               # pasta may be a symlink to passt; copy dereferenced so the standalone
               # binary keeps argv[0] behavior when invoked as "pasta".
-              cp -L pasta "/out/pasta-${TARGET}"
-              strip --strip-all "/out/pasta-${TARGET}"
-              chmod 755 "/out/pasta-${TARGET}"
+              cp -L pasta "/out/pasta-${OUT_TARGET}"
+              strip --strip-all "/out/pasta-${OUT_TARGET}"
+              chmod 755 "/out/pasta-${OUT_TARGET}"
 
-              file "/out/pasta-${TARGET}" | grep -q "statically linked"
+              file "/out/pasta-${OUT_TARGET}" | grep -q "statically linked"
               rm -rf "/out/stage"
-              mkdir -p "/out/stage/pasta-${VER}-${TARGET}"
-              cp "/out/pasta-${TARGET}" "/out/stage/pasta-${VER}-${TARGET}/pasta"
-              cp -r LICENSES "/out/stage/pasta-${VER}-${TARGET}/LICENSES"
-              tar -C "/out/stage" -czf "/out/pasta-${VER}-${TARGET}.tar.gz" "pasta-${VER}-${TARGET}"
+              mkdir -p "/out/stage/pasta-${VER}-${OUT_TARGET}"
+              cp "/out/pasta-${OUT_TARGET}" "/out/stage/pasta-${VER}-${OUT_TARGET}/pasta"
+              cp -r LICENSES "/out/stage/pasta-${VER}-${OUT_TARGET}/LICENSES"
+              tar -C "/out/stage" -czf "/out/pasta-${VER}-${OUT_TARGET}.tar.gz" "pasta-${VER}-${OUT_TARGET}"
               rm -rf "/out/stage"
             '
 
