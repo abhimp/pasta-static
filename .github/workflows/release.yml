@@ -103,7 +103,7 @@ jobs:
             -e VER="${VER}" \
             -e TARGET="${TARGET}" \
             alpine:3.21 sh -euxc '
-              apk add --no-cache make gcc musl-dev linux-headers binutils file tar gzip
+              apk add --no-cache make gcc musl-dev linux-headers binutils file tar gzip coreutils
               mkdir -p /build
               tar -xzf "/src/passt-${VER}-src.tar.gz" -C /build
               cd "/build/passt-${VER}"
